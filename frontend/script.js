@@ -83,6 +83,114 @@ async function loadStats() {
     }
 }
 
+/* ==========================================
+   GENERIC LABELED FIELD (used by "Use AI" results)
+========================================== */
+
+function addLabeledField(parent, label, value) {
+
+    if (value === undefined || value === null || value === "") {
+        return;
+    }
+
+    const row = document.createElement("p");
+    const strong = document.createElement("strong");
+    strong.textContent = `${label}: `;
+
+    row.appendChild(strong);
+    row.appendChild(document.createTextNode(displayValue(value)));
+
+    parent.appendChild(row);
+}
+
+
+/* ==========================================
+   "USE AI" — ON-DEMAND PER-FINDING ANALYSIS
+========================================== */
+
+async function analyzeFinding(scanId, findingIndex, resultsContainer) {
+
+    resultsContainer.replaceChildren();
+    resultsContainer.appendChild(
+        document.createElement("p")
+    ).textContent = "Analyzing with AI...";
+
+    try {
+        const response = await fetch(
+            `/api/scans/${scanId}/findings/${findingIndex}/analyze`,
+            { method: "POST", cache: "no-store" }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                typeof data.detail === "string" ? data.detail : "AI analysis failed"
+            );
+        }
+
+        resultsContainer.replaceChildren();
+
+        if (data.ai_ok === false) {
+            const warning = document.createElement("p");
+            warning.textContent =
+                data.plain_english || "AI analysis is unavailable right now.";
+            warning.style.color = "#ffb347";
+            warning.style.fontWeight = "bold";
+            resultsContainer.appendChild(warning);
+            return;
+        }
+
+        addLabeledField(resultsContainer, "Explanation", data.plain_english);
+
+        addLabeledField(
+            resultsContainer,
+            "AI Severity",
+            data.ai_severity
+                ? `${String(data.ai_severity).toUpperCase()} (${
+                    data.severity_agrees_with_module ? "agrees with module" : "differs from module"
+                  })`
+                : null
+        );
+
+        addLabeledField(resultsContainer, "Severity reasoning", data.severity_reasoning);
+        addLabeledField(resultsContainer, "Suggested fix", data.fix_suggestion);
+
+        if (Array.isArray(data.payload_suggestions) && data.payload_suggestions.length) {
+            const label = document.createElement("p");
+            const strong = document.createElement("strong");
+            strong.textContent = "Suggested payloads:";
+            label.appendChild(strong);
+            resultsContainer.appendChild(label);
+
+            const list = document.createElement("pre");
+            list.textContent = data.payload_suggestions.join("\n");
+            resultsContainer.appendChild(list);
+        }
+
+    } catch (error) {
+        resultsContainer.replaceChildren();
+        resultsContainer.appendChild(
+            document.createElement("p")
+        ).textContent = "Error: " + error.message;
+        console.error(error);
+    }
+}
+function addLabeledField(parent, label, value) {
+
+    if (value === undefined || value === null || value === "") {
+        return;
+    }
+
+    const row = document.createElement("p");
+    const strong = document.createElement("strong");
+    strong.textContent = `${label}: `;
+
+    row.appendChild(strong);
+    row.appendChild(document.createTextNode(displayValue(value)));
+
+    parent.appendChild(row);
+}
 
 /* ==========================================
    VULNERABILITY FINDINGS
@@ -157,13 +265,62 @@ async function loadFindings(module = "") {
             confidence.textContent =
                 "Confidence: " + (finding.confidence ?? "N/A");
 
-            card.append(
+                                    card.append(
                 header,
                 target,
                 moduleText,
                 evidence,
                 confidence
             );
+
+            // If this finding already has AI results merged in (from a
+            // prior "Use AI" run), show them inline on the card.
+            if (finding.ai_ok !== undefined) {
+
+                const aiBox = document.createElement("div");
+                aiBox.className = "ai-results";
+
+                if (finding.ai_ok === false) {
+
+                    const warning = document.createElement("p");
+                    warning.textContent =
+                        finding.plain_english || "AI analysis is unavailable right now.";
+                    warning.style.color = "#ffb347";
+                    warning.style.fontWeight = "bold";
+                    aiBox.appendChild(warning);
+
+                } else {
+
+                    addLabeledField(aiBox, "Explanation", finding.plain_english);
+
+                    addLabeledField(
+                        aiBox,
+                        "AI Severity",
+                        finding.ai_severity
+                            ? `${String(finding.ai_severity).toUpperCase()} (${
+                                finding.severity_agrees_with_module ? "agrees with module" : "differs from module"
+                              })`
+                            : null
+                    );
+
+                    addLabeledField(aiBox, "Severity reasoning", finding.severity_reasoning);
+                    addLabeledField(aiBox, "Suggested fix", finding.fix_suggestion);
+
+                    if (Array.isArray(finding.payload_suggestions) && finding.payload_suggestions.length) {
+                        const label = document.createElement("p");
+                        const strong = document.createElement("strong");
+                        strong.textContent = "Suggested payloads:";
+                        label.appendChild(strong);
+                        aiBox.appendChild(label);
+
+                        const list = document.createElement("pre");
+                        list.textContent = finding.payload_suggestions.join("\n");
+                        aiBox.appendChild(list);
+                    }
+                }
+
+                card.appendChild(aiBox);
+            }
 
             findingsDiv.appendChild(card);
         });
@@ -175,7 +332,57 @@ async function loadFindings(module = "") {
         console.error(error);
     }
 }
+/* ==========================================
+   USE AI — ANALYZE ALL FINDINGS FOR THIS SCAN
+========================================== */
 
+const useAiButton = document.getElementById("use-ai-btn");
+const aiStatus = document.getElementById("ai-status");
+
+if (useAiButton) {
+
+    useAiButton.addEventListener("click", async function () {
+
+        if (currentScanId == null) {
+            aiStatus.textContent = "Please run a scan first.";
+            return;
+        }
+
+        const originalText = useAiButton.textContent;
+        useAiButton.disabled = true;
+        useAiButton.textContent = "ANALYZING...";
+        aiStatus.textContent = "Running AI analysis on all findings. This can take a while...";
+
+        try {
+            const response = await fetch(`/api/scans/${currentScanId}/analyze`, {
+                method: "POST",
+                cache: "no-store"
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    typeof data.detail === "string" ? data.detail : "AI analysis failed"
+                );
+            }
+
+            aiStatus.textContent = "AI analysis complete.";
+
+            await loadFindings(
+                document.getElementById("module-filter")?.value || ""
+            );
+
+        } catch (error) {
+            aiStatus.textContent = "Error: " + error.message;
+            console.error(error);
+
+        } finally {
+            useAiButton.disabled = false;
+            useAiButton.textContent = originalText;
+        }
+    });
+}
 
 /* ==========================================
    MODULE FILTER
@@ -838,6 +1045,86 @@ if (bolaForm && bolaResults && bolaScanBtn) {
     });
 }
 
+
+/* ==========================================
+   RESET DASHBOARD (KEEP SCAN HISTORY)
+========================================== */
+
+const bolaResetBtn = document.getElementById("bola-reset-btn");
+
+if (bolaResetBtn) {
+
+    bolaResetBtn.addEventListener("click", function () {
+
+        if (!confirm("Reset the dashboard to its initial state? Scan history will be preserved.")) {
+            return;
+        }
+
+        // Clear the currently selected scan
+        currentScanId = null;
+
+        // Reset Reconnaissance form and results
+        document.getElementById("recon-form").reset();
+
+        document.getElementById("recon-results").textContent =
+            "› Awaiting target submission...";
+
+        // Reset BOLA form and results
+        bolaForm.reset();
+
+        document.getElementById("bola-auth-header").value =
+            "Authorization";
+
+        bolaShowMessage("› Awaiting BOLA assessment...");
+
+        // Reset vulnerability statistics
+        document.getElementById("stats").innerHTML = `
+            <div class="stat-card total">
+                <span class="stat-label">TOTAL FINDINGS</span>
+                <span class="stat-number">0</span>
+                <div class="stat-bar"></div>
+            </div>
+
+            <div class="stat-card critical">
+                <span class="stat-label">CRITICAL</span>
+                <span class="stat-number">0</span>
+                <div class="stat-bar"></div>
+            </div>
+
+            <div class="stat-card high">
+                <span class="stat-label">HIGH RISK</span>
+                <span class="stat-number">0</span>
+                <div class="stat-bar"></div>
+            </div>
+
+            <div class="stat-card medium">
+                <span class="stat-label">MEDIUM</span>
+                <span class="stat-number">0</span>
+                <div class="stat-bar"></div>
+            </div>
+
+            <div class="stat-card low">
+                <span class="stat-label">LOW RISK</span>
+                <span class="stat-number">0</span>
+                <div class="stat-bar"></div>
+            </div>
+        `;
+
+        // Clear vulnerability findings
+        document.getElementById("findings").replaceChildren();
+
+        document.getElementById("findings").textContent =
+            "No vulnerabilities found.";
+
+        // Reset module filter
+        document.getElementById("module-filter").value = "";
+
+        // Clear AI status
+        document.getElementById("ai-status").textContent = "";
+
+    });
+
+}
 
 /* ==========================================
    INITIALIZE DASHBOARD

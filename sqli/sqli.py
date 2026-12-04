@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 MODULE_NAME = "sqli"
 SQLMAP_CMD = os.getenv("SQLMAP_CMD", "sqlmap").split()
-SQLMAP_TIMEOUT_SECONDS = 600
+SQLMAP_TIMEOUT_SECONDS = 60
 SQLMAP_LEVEL = 1
 SQLMAP_RISK = 1
 DEFAULT_VALUE = "1"
@@ -55,12 +55,10 @@ def _shorten(text, limit=EVIDENCE_PAYLOAD_LIMIT):
 
 
 def _in_scope(url):
-    """True only if url has the same scheme, host and port as AUTHORIZED_TARGET."""
     approved = urlsplit(os.getenv("AUTHORIZED_TARGET", ""))
     requested = urlsplit(url)
     return (
-        requested.scheme in ("http", "https")
-        and requested.hostname is not None
+        requested.hostname is not None
         and requested.hostname == approved.hostname
         and requested.port == approved.port
         and requested.scheme == approved.scheme

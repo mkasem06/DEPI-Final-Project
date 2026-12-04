@@ -81,51 +81,32 @@ class FullScanRequest(BaseModel):
 # ---------------------------------------
 
 def validate_target(url: str):
+    if "://" not in url:
+        url = "http://" + url
 
     parsed = urlparse(url)
 
     if (
-        parsed.scheme not in ("http", "https")
+        not parsed.scheme
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
     ):
-        raise HTTPException(
-            status_code=400,
-            detail="Enter a valid HTTP or HTTPS URL"
-        )
+        raise HTTPException(status_code=400, detail="Enter a valid URL")
 
     try:
         port = parsed.port
-
         if port is not None and not (1 <= port <= 65535):
             raise ValueError("Invalid port")
 
-        addresses = socket.getaddrinfo(
-            parsed.hostname,
-            port or (
-                443 if parsed.scheme == "https" else 80
-            ),
-            type=socket.SOCK_STREAM
-        )
-
-        if not addresses or (
-            not ALLOW_LOCAL
-            and any(
-                not ipaddress.ip_address(item[4][0]).is_global
-                for item in addresses
-            )
-        ):
-            raise ValueError("Non-public target")
+        addresses = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+        if not addresses:
+            raise ValueError("Could not resolve host")
 
     except (ValueError, socket.gaierror):
-        raise HTTPException(
-            status_code=400,
-            detail="Only public HTTP/HTTPS websites are supported"
-        )
+        raise HTTPException(status_code=400, detail="Could not resolve the given host")
 
     return parsed
-
 
 # ---------------------------------------
 # HOME ENDPOINT
@@ -301,8 +282,10 @@ def full_scan(request: FullScanRequest):
 @app.get("/api/findings")
 def get_findings(scan_id: Optional[int] = None, module: Optional[str] = None):
 
-    if scan_id is not None:
-        scan = get_scan_by_id(scan_id)
+    resolved_scan_id = scan_id
+
+    if resolved_scan_id is not None:
+        scan = get_scan_by_id(resolved_scan_id)
         findings = (scan.get("results") or []) if scan else []
     else:
         history = get_scan_history()
@@ -311,22 +294,70 @@ def get_findings(scan_id: Optional[int] = None, module: Optional[str] = None):
         )
         if latest_full is None:
             return []
-        scan = get_scan_by_id(latest_full["id"])
+        resolved_scan_id = latest_full["id"]
+        scan = get_scan_by_id(resolved_scan_id)
         findings = (scan.get("results") or []) if scan else []
 
     if isinstance(findings, dict):
         return []
 
+    # Tag each finding with its scan_id and its position in the ORIGINAL
+    # results list, before any module filtering — this is what the
+    # "Use AI" button needs to re-fetch and analyze this exact finding
+    # later, even when the dashboard is only showing a filtered subset.
+    indexed = [
+        {**finding, "finding_index": idx, "scan_id": resolved_scan_id}
+        for idx, finding in enumerate(findings)
+        if isinstance(finding, dict)
+    ]
+
     if module is not None:
-        findings = [
+        indexed = [
             finding
-            for finding in findings
+            for finding in indexed
             if finding.get("module") == module
         ]
 
-    return findings
+    return indexed
 
+# ---------------------------------------
+# USE AI (ON-DEMAND, PER-FINDING ANALYSIS)
+# ---------------------------------------
 
+# ---------------------------------------
+# USE AI (ON ALL FINDINGS FOR ONE SCAN)
+# ---------------------------------------
+
+@app.post("/api/scans/{scan_id}/analyze")
+def analyze_scan_findings(scan_id: int):
+
+    scan = get_scan_by_id(scan_id)
+    if scan is None:
+        raise HTTPException(status_code=404, detail="Scan not found")
+
+    findings = scan.get("results")
+    if not isinstance(findings, list):
+        raise HTTPException(status_code=400, detail="This scan has no usable findings to analyze")
+
+    analyzed = [
+        {**finding, **analyze_finding(finding)} if isinstance(finding, dict) else finding
+        for finding in findings
+    ]
+
+    update_scan_results(scan_id, analyzed)
+
+    return {
+        "scan_id": scan_id,
+        "findings": analyzed,
+    }
+
+from backend.database import (
+    init_db,
+    save_scan,
+    get_scan_history,
+    get_scan_by_id,
+    update_scan_results,
+)
 # ---------------------------------------
 # STATS
 # ---------------------------------------

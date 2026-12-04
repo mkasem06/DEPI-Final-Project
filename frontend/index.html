@@ -87,6 +87,9 @@
                 </svg>
                 RUN FULL SCAN
             </button>
+            <button type="button" id="bola-reset-btn" class="bola-reset-btn">
+                ↺ RESET
+            </button>
             </div>
 
         </form>
@@ -353,14 +356,16 @@
     <!-- ============================= -->
     <!-- VULNERABILITY FINDINGS -->
     <!-- ============================= -->
-
     <h2>Vulnerability Findings</h2>
 
-    <label for="module-filter">
-        Filter by module:
-    </label>
+    <div class="findings-toolbar">
 
-    <select id="module-filter">
+        <div>
+            <label for="module-filter">
+                Filter by module:
+            </label>
+
+            <select id="module-filter">
 
         <option value="">All Modules</option>
         <option value="recon">Recon</option>
@@ -373,7 +378,15 @@
 
 
     </select>
+        </div>
 
+        <button type="button" id="use-ai-btn">
+            ✦ USE AI
+        </button>
+
+    </div>
+
+    <p id="ai-status" aria-live="polite"></p>
     <div id="findings">
         Loading findings...
     </div>

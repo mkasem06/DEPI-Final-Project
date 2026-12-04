@@ -306,10 +306,7 @@ def _in_scope(url):
     """
     True only if url has the same scheme, host and effective port as
     AUTHORIZED_TARGET, and neither URL embeds credentials. Fails closed:
-    if AUTHORIZED_TARGET is unset or malformed, every URL is out of scope -
-    this includes a malformed PORT on either side (e.g. a redirect Location
-    header pointing at "https://example.com:999999/", which is attacker/
-    target-controlled input and must never be allowed to crash the scan).
+    if AUTHORIZED_TARGET is unset or malformed, every URL is out of scope.
     """
     approved_raw = os.getenv("AUTHORIZED_TARGET", "")
     if not approved_raw:
@@ -328,16 +325,11 @@ def _in_scope(url):
     if requested.username is not None or requested.password is not None:
         return False
     if approved.username is not None or approved.password is not None:
-        # A misconfigured AUTHORIZED_TARGET with embedded creds is treated
-        # as invalid scope config rather than silently accepted.
         return False
 
     requested_port = _effective_port(requested)
     approved_port = _effective_port(approved)
     if requested_port is None or approved_port is None:
-        # A malformed port on EITHER side can never be treated as a match,
-        # even if both happen to be malformed in the same way (None ==
-        # None would otherwise wrongly evaluate True here) - fail closed.
         return False
 
     return (

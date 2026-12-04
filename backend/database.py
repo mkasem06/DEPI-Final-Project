@@ -37,7 +37,14 @@ def init_db():
 
         conn.commit()
 
-
+def update_scan_results(scan_id, results):
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            "UPDATE scans SET results = ? WHERE id = ?",
+            (json.dumps(results), scan_id)
+        )
+        conn.commit()
+        
 def save_scan(target_url, scan_type, status, results=None):
     with sqlite3.connect(DB_PATH) as conn:
 
